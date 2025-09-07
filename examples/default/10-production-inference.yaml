@@ -1,0 +1,72 @@
+# Комбинированный подход: Производственный сервис инференса
+# Юзкейс: Критичный производственный сервис с высоким приоритетом, изоляцией от подов обучения
+
+apiVersion: v1
+kind: Pod
+metadata:
+  name: production-inference
+  namespace: ml-inference
+  labels:
+    app: inference
+    environment: production
+    tier: critical
+spec:
+  priorityClassName: high-priority-inference
+  
+  # Node Affinity: предпочитаем T4 GPU для инференса
+  affinity:
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+        - matchExpressions:
+          - key: gpu-type
+            operator: In
+            values:
+            - tesla-t4  # Оптимально для инференса
+    
+    # Pod Anti-Affinity: избегаем узлов с подами обучения
+    podAntiAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+      - labelSelector:
+          matchExpressions:
+          - key: app
+            operator: In
+            values:
+            - training
+            - experiments
+        topologyKey: kubernetes.io/hostname
+
+  # Tolerations: можем работать на выделенных узлах для инференса
+  tolerations:
+  - key: "dedicated"
+    operator: "Equal"
+    value: "inference"
+    effect: "NoSchedule"
+
+  # Topology Spread: распределение по зонам для отказоустойчивости
+  topologySpreadConstraints:
+  - maxSkew: 1
+    topologyKey: topology.kubernetes.io/zone
+    whenUnsatisfiable: DoNotSchedule
+    labelSelector:
+      matchLabels:
+        app: inference
+        environment: production
+
+  containers:
+  - name: inference-container
+    image: nvidia/cuda:11.8-runtime-ubuntu20.04
+    env:
+    - name: NVIDIA_VISIBLE_DEVICES
+      value: "all"
+    - name: INFERENCE_MODE
+      value: "production"
+    resources:
+      limits:
+        nvidia.com/gpu: 1
+        memory: "4Gi"
+        cpu: "2"
+      requests:
+        nvidia.com/gpu: 1
+        memory: "4Gi"
+        cpu: "2"

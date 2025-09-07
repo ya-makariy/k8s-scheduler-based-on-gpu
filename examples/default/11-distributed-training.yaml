@@ -1,0 +1,99 @@
+# Комбинированный подход: Распределенное обучение большой модели
+# Юзкейс: Распределенное обучение LLM с требованиями к A100 GPU и большому объему памяти
+
+apiVersion: v1
+kind: Pod
+metadata:
+  name: distributed-llm-training-worker-1
+  namespace: ml-training
+  labels:
+    app: distributed-training
+    role: worker
+    job-id: llm-training-job-123
+    model-type: llm
+spec:
+  priorityClassName: medium-priority-training
+  
+  # Node Affinity: требуем A100 GPU с большим объемом памяти
+  affinity:
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+        - matchExpressions:
+          - key: gpu-type
+            operator: In
+            values:
+            - tesla-a100
+          - key: gpu-memory
+            operator: Gt
+            values:
+            - "40000"  # Нужно минимум 40GB памяти
+    
+    # Pod Affinity: предпочитаем размещение воркеров одного задания вместе
+    podAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+      - weight: 100
+        podAffinityTerm:
+          labelSelector:
+            matchExpressions:
+            - key: job-id
+              operator: In
+              values:
+              - llm-training-job-123
+          topologyKey: kubernetes.io/hostname
+
+  # Tolerations: можем работать на узлах, выделенных для обучения
+  tolerations:
+  - key: "workload"
+    operator: "Equal"
+    value: "training"
+    effect: "NoSchedule"
+  - key: "dedicated"
+    operator: "Equal"
+    value: "ml-prod"
+    effect: "NoSchedule"
+
+  containers:
+  - name: training-container
+    image: pytorch/pytorch:2.0.1-cuda11.7-cudnn8-devel
+    env:
+    - name: MASTER_ADDR
+      value: "distributed-llm-training-master"
+    - name: MASTER_PORT
+      value: "29500"
+    - name: WORLD_SIZE
+      value: "4"
+    - name: RANK
+      value: "1"
+    - name: NCCL_DEBUG
+      value: "INFO"
+    resources:
+      limits:
+        nvidia.com/gpu: 8
+        hugepages-2Mi: 5Gi
+        memory: "128Gi"
+        cpu: "16"
+      requests:
+        nvidia.com/gpu: 8
+        hugepages-2Mi: 5Gi
+        memory: "128Gi"
+        cpu: "16"
+    
+    # Настройки для оптимизации производительности
+    securityContext:
+      capabilities:
+        add: ["IPC_LOCK"]
+    
+    volumeMounts:
+    - name: shm
+      mountPath: /dev/shm
+
+  volumes:
+  - name: shm
+    emptyDir:
+      medium: Memory
+      sizeLimit: 8Gi
+
+  # Настройки для стабильной работы распределенного обучения
+  restartPolicy: Never
+  terminationGracePeriodSeconds: 60

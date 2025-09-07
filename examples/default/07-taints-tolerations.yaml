@@ -1,0 +1,42 @@
+# Юзкейс: Изоляция дорогостоящих GPU-узлов для производственных рабочих нагрузок ML
+
+# Пометка узла: kubectl taint nodes gpu-node-1 dedicated=ml-prod:NoSchedule
+
+apiVersion: v1
+kind: Pod
+metadata:
+  name: critical-model-training
+  namespace: ml-training
+spec:
+  tolerations:
+  - key: "dedicated"
+    operator: "Equal"
+    value: "ml-prod"
+    effect: "NoSchedule"
+  containers:
+  - name: training-job
+    image: ml-framework:latest
+    resources:
+      limits:
+        nvidia.com/gpu: 8
+---
+# Выделение специфических GPU для конкретных команд
+# Пометка узла: kubectl taint nodes gpu-node-2 team=computer-vision:NoSchedule
+
+apiVersion: v1
+kind: Pod
+metadata:
+  name: object-detection-training
+  namespace: ml-training
+spec:
+  tolerations:
+  - key: "team"
+    operator: "Equal"
+    value: "computer-vision"
+    effect: "NoSchedule"
+  containers:
+  - name: cv-container
+    image: computer-vision:latest
+    resources:
+      limits:
+        nvidia.com/gpu: 4

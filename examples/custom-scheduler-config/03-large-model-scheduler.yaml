@@ -1,0 +1,42 @@
+# Планировщик для больших моделей
+# Юзкейс: Обучение очень больших моделей (LLM), требующих значительных объемов GPU-памяти
+
+apiVersion: kubescheduler.config.k8s.io/v1
+kind: KubeSchedulerConfiguration
+metadata:
+  name: large-model-scheduler-config
+profiles:
+- schedulerName: large-model-scheduler
+  plugins:
+    preFilter:
+      enabled:
+      - name: NodeResourcesFit
+      - name: NodePorts
+    filter:
+      enabled:
+      - name: NodeResourcesFit
+      - name: NodeName
+      - name: NodeUnschedulable
+    preScore:
+      enabled:
+      - name: InterPodAffinity
+      - name: NodeAffinity
+      - name: NodeResourcesFit
+    score:
+      enabled:
+      - name: NodeResourcesBalancedAllocation
+        weight: 1
+      - name: NodeResourcesFit
+        weight: 10
+  pluginConfig:
+  - name: NodeResourcesFit
+    args:
+      scoringStrategy:
+        type: MostAllocated
+        resources:
+        - name: nvidia.com/gpu
+          weight: 10
+        - name: memory
+          weight: 5
+        - name: cpu
+          weight: 3

@@ -1,0 +1,255 @@
+# Политики Descheduler для оптимизации GPU-нагрузок
+# Юзкейс: Конфигурация стратегий перемещения подов для эффективного использования GPU
+
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: descheduler-policy-configmap
+  namespace: kube-system
+  labels:
+    app: descheduler
+data:
+  policy.yaml: |
+    apiVersion: "descheduler/v1alpha1"
+    kind: "DeschedulerPolicy"
+    strategies:
+      # Консолидация GPU-ресурсов для освобождения узлов
+      "LowNodeUtilization":
+        enabled: true
+        params:
+          nodeResourceUtilizationThresholds:
+            thresholds:
+              "nvidia.com/gpu": 25  # Узлы с утилизацией GPU менее 25%
+              "cpu": 20
+              "memory": 20
+            targetThresholds:
+              "nvidia.com/gpu": 80  # Целевая утилизация GPU 80%
+              "cpu": 70
+              "memory": 70
+            numberOfNodes: 2  # Максимум 2 узла могут быть недозагружены
+          # Обрабатываем только ML namespace'ы
+          evictableNamespaces:
+            include:
+            - "ml-training"
+            - "ml-experiments"
+            - "ml-inference"
+          # Исключаем критичные поды
+          labelSelector:
+            matchExpressions:
+            - key: environment
+              operator: NotIn
+              values:
+              - production-critical
+          # Проверяем возможность перемещения
+          nodeFit: true
+          # Не трогаем поды с высоким приоритетом
+          thresholdPriority: 100000
+
+      # Удаление дублирующихся подов с одного узла
+      "RemoveDuplicates":
+        enabled: true
+        params:
+          evictableNamespaces:
+            include:
+            - "ml-inference"
+            - "ml-experiments"
+          # Исключаем системные поды
+          excludeOwnerKinds:
+          - "DaemonSet"
+
+      # Балансировка GPU-нагрузки между зонами доступности
+      "RemovePodsViolatingTopologySpreadConstraint":
+        enabled: true
+        params:
+          includeSoftConstraints: true
+          evictableNamespaces:
+            include:
+            - "ml-inference"
+            - "ml-training"
+          labelSelector:
+            matchExpressions:
+            - key: gpu-workload-type
+              operator: In
+              values:
+              - "inference"
+              - "training"
+
+      # Исправление нарушений размещения по типам GPU
+      "RemovePodsViolatingNodeAffinity":
+        enabled: true
+        params:
+          nodeAffinityType:
+          - "requiredDuringSchedulingIgnoredDuringExecution"
+          - "preferredDuringSchedulingIgnoredDuringExecution"
+          evictableNamespaces:
+            include:
+            - "ml-training"
+            - "ml-inference"
+            - "ml-experiments"
+
+      # Удаление подов с частыми перезапусками
+      "RemovePodsHavingTooManyRestarts":
+        enabled: true
+        params:
+          podRestartThreshold: 5
+          includingInitContainers: true
+          evictableNamespaces:
+            include:
+            - "ml-experiments"
+            - "ml-training"
+
+      # Управление жизненным циклом экспериментальных подов
+      "PodLifeTime":
+        enabled: true
+        params:
+          maxPodLifeTimeSeconds: 86400  # 24 часа для экспериментов
+          podStatusPhases:
+          - "Pending"
+          - "PodInitializing"
+          labelSelector:
+            matchLabels:
+              workload-type: "experiment"
+          evictableNamespaces:
+            include:
+            - "ml-experiments"
+
+---
+# Специализированная политика для production окружения
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: production-gpu-policy
+  namespace: kube-system
+data:
+  production-policy.yaml: |
+    apiVersion: "descheduler/v1alpha1"
+    kind: "DeschedulerPolicy"
+    strategies:
+      # Консервативная оптимизация для production
+      "LowNodeUtilization":
+        enabled: true
+        params:
+          nodeResourceUtilizationThresholds:
+            thresholds:
+              "nvidia.com/gpu": 30  # Более консервативный порог
+              "cpu": 25
+              "memory": 25
+            targetThresholds:
+              "nvidia.com/gpu": 75  # Менее агрессивная целевая утилизация
+              "cpu": 65
+              "memory": 65
+            numberOfNodes: 1  # Только 1 узел может быть недозагружен
+          evictableNamespaces:
+            include:
+            - "ml-training"  # Только training поды
+          # Строгие ограничения для production
+          thresholdPriority: 500000  # Очень высокий порог приоритета
+          thresholdPriorityClassName: "production-critical"
+          nodeFit: true
+
+      # Исправление только критичных нарушений
+      "RemovePodsViolatingNodeAffinity":
+        enabled: true
+        params:
+          nodeAffinityType:
+          - "requiredDuringSchedulingIgnoredDuringExecution"
+          evictableNamespaces:
+            include:
+            - "ml-inference"
+            - "ml-training"
+
+      # Балансировка критичных сервисов
+      "RemovePodsViolatingTopologySpreadConstraint":
+        enabled: true
+        params:
+          includeSoftConstraints: false  # Только жесткие ограничения
+          evictableNamespaces:
+            include:
+            - "ml-inference"
+          labelSelector:
+            matchExpressions:
+            - key: environment
+              operator: In
+              values:
+              - "production"
+
+---
+# Политика для development окружения
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: development-gpu-policy
+  namespace: kube-system
+data:
+  development-policy.yaml: |
+    apiVersion: "descheduler/v1alpha1"
+    kind: "DeschedulerPolicy"
+    strategies:
+      # Агрессивная оптимизация для dev
+      "LowNodeUtilization":
+        enabled: true
+        params:
+          nodeResourceUtilizationThresholds:
+            thresholds:
+              "nvidia.com/gpu": 15  # Очень низкий порог
+              "cpu": 15
+              "memory": 15
+            targetThresholds:
+              "nvidia.com/gpu": 85  # Высокая целевая утилизация
+              "cpu": 75
+              "memory": 75
+            numberOfNodes: 3  # Больше узлов может быть недозагружено
+          evictableNamespaces:
+            include:
+            - "ml-experiments"
+            - "ml-training"
+          thresholdPriority: 10000  # Низкий порог приоритета
+          nodeFit: true
+
+      "RemoveDuplicates":
+        enabled: true
+        params:
+          evictableNamespaces:
+            include:
+            - "ml-experiments"
+
+      "RemovePodsHavingTooManyRestarts":
+        enabled: true
+        params:
+          podRestartThreshold: 3  # Более строгий порог
+          includingInitContainers: true
+          evictableNamespaces:
+            include:
+            - "ml-experiments"
+
+      "PodLifeTime":
+        enabled: true
+        params:
+          maxPodLifeTimeSeconds: 43200  # 12 часов для dev
+          podStatusPhases:
+          - "Pending"
+          - "PodInitializing"
+          - "Running"  # Включаем и запущенные поды
+          evictableNamespaces:
+            include:
+            - "ml-experiments"
+
+      "RemovePodsViolatingNodeAffinity":
+        enabled: true
+        params:
+          nodeAffinityType:
+          - "requiredDuringSchedulingIgnoredDuringExecution"
+          - "preferredDuringSchedulingIgnoredDuringExecution"
+          evictableNamespaces:
+            include:
+            - "ml-experiments"
+            - "ml-training"
+
+      "RemovePodsViolatingTopologySpreadConstraint":
+        enabled: true
+        params:
+          includeSoftConstraints: true
+          evictableNamespaces:
+            include:
+            - "ml-experiments"
+            - "ml-training"

@@ -1,0 +1,53 @@
+# Конфигурация очередей Volcano для GPU-нагрузок
+# Юзкейс: Создание иерархии очередей с приоритетами и квотами для разных команд
+
+apiVersion: scheduling.volcano.sh/v1beta1
+kind: Queue
+metadata:
+  name: ml-training-queue
+spec:
+  weight: 100
+  capability:
+    nvidia.com/gpu: 16
+    cpu: 64
+    memory: 256Gi
+  reclaimable: true
+---
+apiVersion: scheduling.volcano.sh/v1beta1
+kind: Queue
+metadata:
+  name: ml-inference-queue
+spec:
+  weight: 80
+  capability:
+    nvidia.com/gpu: 8
+    cpu: 32
+    memory: 128Gi
+  reclaimable: false  # Критичные inference задачи не могут быть вытеснены
+---
+apiVersion: scheduling.volcano.sh/v1beta1
+kind: Queue
+metadata:
+  name: ml-experiments-queue
+spec:
+  weight: 20
+  capability:
+    nvidia.com/gpu: 4
+    cpu: 16
+    memory: 64Gi
+  reclaimable: true
+---
+# PodGroup для координации gang scheduling
+apiVersion: scheduling.volcano.sh/v1beta1
+kind: PodGroup
+metadata:
+  name: distributed-training-group
+  namespace: ml-training
+spec:
+  minMember: 4  # Минимальное количество подов для запуска
+  queue: ml-training-queue
+  priorityClassName: medium-priority-training
+  minResources:
+    nvidia.com/gpu: 8
+    cpu: 32
+    memory: 128Gi

@@ -1,0 +1,29 @@
+# Юзкейс: Распределенное обучение модели с распределением по зонам доступности
+
+apiVersion: v1
+kind: Pod
+metadata:
+  name: distributed-training
+  namespace: ml-training
+  labels:
+    app: ml-training
+spec:
+  topologySpreadConstraints:
+  - maxSkew: 1 # Максимальная разница подов между доменами
+    topologyKey: topology.kubernetes.io/zone # Топологический домен
+    whenUnsatisfiable: DoNotSchedule # Если правило не будет выполнено
+    labelSelector: # Применяется только к подам с меткой
+      matchLabels:
+        app: ml-training
+  - maxSkew: 2
+    topologyKey: kubernetes.io/hostname
+    whenUnsatisfiable: ScheduleAnyway
+    labelSelector:
+      matchLabels:
+        app: ml-training
+  containers:
+  - name: pytorch-training
+    image: pytorch:latest
+    resources:
+      limits:
+        nvidia.com/gpu: 2

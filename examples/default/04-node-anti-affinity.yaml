@@ -1,0 +1,24 @@
+# Юзкейс: Критичная инференс-нагрузка должна избегать узлов с экспериментальными задачами
+
+apiVersion: v1
+kind: Pod
+metadata:
+  name: production-inference
+  namespace: ml-inference
+spec:
+  affinity:
+    nodeAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+      - weight: 100
+        preference:
+          matchExpressions:
+          - key: workload-type
+            operator: NotIn
+            values:
+            - gpu-shared
+  containers:
+  - name: inference-container
+    image: inference-server:latest
+    resources:
+      limits:
+        nvidia.com/gpu: 1

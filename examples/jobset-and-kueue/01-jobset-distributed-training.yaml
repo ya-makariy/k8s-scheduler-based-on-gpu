@@ -1,0 +1,239 @@
+# JobSet для координированного распределенного обучения с Kueue
+# Юзкейс: Распределенная тренировка модели с координацией master и worker подов
+
+apiVersion: jobset.x-k8s.io/v1alpha2
+kind: JobSet
+metadata:
+  name: distributed-training-jobset
+  namespace: ml-training
+  annotations:
+    kueue.x-k8s.io/queue-name: training-queue
+    kueue.x-k8s.io/priority-class: high-priority-workload
+  labels:
+    app: distributed-training
+    framework: pytorch
+    model-type: llm
+spec:
+  # Политика выполнения
+  failurePolicy:
+    maxRestarts: 3
+    restartPolicy: RestartJob
+  
+  # Политика успешного завершения
+  successPolicy:
+    operator: All
+    targetReplicatedJobs:
+    - master
+    - worker
+  
+  # Определение реплицированных заданий
+  replicatedJobs:
+    # Master job - координатор обучения
+    - name: master
+      replicas: 1
+      template:
+        metadata:
+          labels:
+            app: distributed-training
+            role: master
+            jobset: distributed-training-jobset
+        spec:
+          parallelism: 1
+          completions: 1
+          backoffLimit: 2
+          template:
+            metadata:
+              labels:
+                app: distributed-training
+                role: master
+            spec:
+              restartPolicy: OnFailure
+              priorityClassName: high-priority-training
+              
+              # Affinity для master
+              affinity:
+                nodeAffinity:
+                  requiredDuringSchedulingIgnoredDuringExecution:
+                    nodeSelectorTerms:
+                    - matchExpressions:
+                      - key: gpu-type
+                        operator: In
+                        values:
+                        - tesla-a100
+                        - tesla-h100
+                
+                # Предпочитаем размещение с workers
+                podAffinity:
+                  preferredDuringSchedulingIgnoredDuringExecution:
+                  - weight: 100
+                    podAffinityTerm:
+                      labelSelector:
+                        matchExpressions:
+                        - key: jobset
+                          operator: In
+                          values:
+                          - distributed-training-jobset
+                        - key: role
+                          operator: In
+                          values:
+                          - worker
+                      topologyKey: kubernetes.io/hostname
+              
+              tolerations:
+              - key: "dedicated"
+                operator: "Equal"
+                value: "ml-prod"
+                effect: "NoSchedule"
+              
+              containers:
+              - name: master
+                image: pytorch/pytorch:2.1.0-cuda12.1-cudnn8-devel
+                env:
+                - name: MASTER_ADDR
+                  value: "distributed-training-jobset-master"
+                - name: MASTER_PORT
+                  value: "29500"
+                - name: WORLD_SIZE
+                  value: "4"
+                - name: NCCL_DEBUG
+                  value: "INFO"
+                - name: CUDA_VISIBLE_DEVICES
+                  value: "all"
+                
+                resources:
+                  limits:
+                    nvidia.com/gpu: 2
+                    memory: "32Gi"
+                    cpu: "16"
+                  requests:
+                    nvidia.com/gpu: 2
+                    memory: "32Gi"
+                    cpu: "16"
+                
+                ports:
+                - containerPort: 29500
+                  name: dist-port
+    
+    # Worker jobs - выполняют обучение
+    - name: worker
+      replicas: 3
+      template:
+        metadata:
+          labels:
+            app: distributed-training
+            role: worker
+            jobset: distributed-training-jobset
+        spec:
+          parallelism: 1
+          completions: 1
+          backoffLimit: 2
+          template:
+            metadata:
+              labels:
+                app: distributed-training
+                role: worker
+            spec:
+              restartPolicy: OnFailure
+              priorityClassName: high-priority-training
+              
+              # Affinity для workers
+              affinity:
+                nodeAffinity:
+                  requiredDuringSchedulingIgnoredDuringExecution:
+                    nodeSelectorTerms:
+                    - matchExpressions:
+                      - key: gpu-type
+                        operator: In
+                        values:
+                        - tesla-a100
+                        - tesla-h100
+                      - key: nvidia.com/gpu.memory
+                        operator: Gt
+                        values:
+                        - "40000"
+                
+                # Предпочитаем размещение workers вместе
+                podAffinity:
+                  preferredDuringSchedulingIgnoredDuringExecution:
+                  - weight: 80
+                    podAffinityTerm:
+                      labelSelector:
+                        matchExpressions:
+                        - key: jobset
+                          operator: In
+                          values:
+                          - distributed-training-jobset
+                        - key: role
+                          operator: In
+                          values:
+                          - worker
+                      topologyKey: kubernetes.io/hostname
+                  - weight: 100
+                    podAffinityTerm:
+                      labelSelector:
+                        matchExpressions:
+                        - key: jobset
+                          operator: In
+                          values:
+                          - distributed-training-jobset
+                        - key: role
+                          operator: In
+                          values:
+                          - master
+                      topologyKey: topology.kubernetes.io/zone
+              
+              tolerations:
+              - key: "dedicated"
+                operator: "Equal"
+                value: "ml-prod"
+                effect: "NoSchedule"
+              
+              containers:
+              - name: worker
+                image: pytorch/pytorch:2.1.0-cuda12.1-cudnn8-devel
+                env:
+                - name: MASTER_ADDR
+                  value: "distributed-training-jobset-master"
+                - name: MASTER_PORT
+                  value: "29500"
+                - name: WORLD_SIZE
+                  value: "4"
+                - name: NCCL_DEBUG
+                  value: "INFO"
+                - name: NCCL_IB_DISABLE
+                  value: "1"
+                - name: NCCL_P2P_DISABLE
+                  value: "0"
+                - name: CUDA_VISIBLE_DEVICES
+                  value: "all"
+                
+                resources:
+                  limits:
+                    nvidia.com/gpu: 4
+                    memory: "64Gi"
+                    cpu: "32"
+                    hugepages-2Mi: 8Gi
+                  requests:
+                    nvidia.com/gpu: 4
+                    memory: "64Gi"
+                    cpu: "32"
+                    hugepages-2Mi: 8Gi
+                
+                securityContext:
+                  capabilities:
+                    add: ["IPC_LOCK"]
+                
+                volumeMounts:
+                - name: shm
+                  mountPath: /dev/shm
+                - name: model-data
+                  mountPath: /workspace/data
+              
+              volumes:
+              - name: shm
+                emptyDir:
+                  medium: Memory
+                  sizeLimit: 8Gi
+              - name: model-data
+                emptyDir:
+                  sizeLimit: 100Gi

@@ -1,0 +1,17 @@
+# Юзкейс: Компания имеет кластер с разными типами GPU (V100, A100, T4). 
+# Задача инференса требует конкретно V100 для оптимальной производительности.
+
+apiVersion: v1
+kind: Pod
+metadata:
+  name: gpu-inference
+  namespace: ml-inference
+spec:
+  containers:
+  - name: inference-container
+    image: ai-model:latest
+    resources:
+      limits:
+        nvidia.com/gpu: 1
+  nodeSelector:
+    gpu-type: "tesla-v100"

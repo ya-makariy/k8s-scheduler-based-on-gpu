@@ -1,0 +1,55 @@
+# Job для обучения модели с YuniKorn аннотациями
+# Юзкейс: Современный YuniKorn использует стандартные Kubernetes ресурсы с аннотациями
+
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: inference-job
+  namespace: ml-inference
+  annotations:
+    # Указываем очередь YuniKorn
+    yunikorn.apache.org/queue: root.production.inference
+    # Включаем gang scheduling для координированного запуска подов
+    yunikorn.apache.org/task-group-name: inference-workers
+    yunikorn.apache.org/task-groups: |-
+      [{
+        "name": "inference",
+        "minMember": 4,
+        "minResource": {
+          "nvidia.com/gpu": 4,
+          "memory": "32Gi",
+          "cpu": "16"
+        },
+        "nodeSelector": {
+          "gpu-type": "tesla-v100"
+        },
+        "tolerations": [{
+          "key": "dedicated",
+          "operator": "Equal",
+          "value": "ml-training",
+          "effect": "NoSchedule"
+        }]
+      }]
+spec:
+  parallelism: 4
+  completions: 4
+  template:
+    metadata:
+      labels:
+        app: inference
+        yunikorn.apache.org/task-group-name: inference-workers
+    spec:
+      schedulerName: yunikorn
+      restartPolicy: Never
+      containers:
+      - name: inference
+        image: inference-server:latest
+        resources:
+          requests:
+            nvidia.com/gpu: 1
+            memory: "8Gi"
+            cpu: "4"
+          limits:
+            nvidia.com/gpu: 1
+            memory: "8Gi"
+            cpu: "4"

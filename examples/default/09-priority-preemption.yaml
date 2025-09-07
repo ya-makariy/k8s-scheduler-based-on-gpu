@@ -1,0 +1,48 @@
+# Юзкейс: ML-сервис с высоким приоритетом может вытеснять поды обучения при нехватке GPU
+
+# Создание PriorityClass
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: production-critical
+value: 1000000
+globalDefault: false
+description: "Critical production ML inference"
+---
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: low-priority-experiments
+value: 10
+globalDefault: false
+description: "Low priority ML experiments"
+---
+# Использование PriorityClass
+apiVersion: v1
+kind: Pod
+metadata:
+  name: customer-facing-inference
+  namespace: ml-inference
+spec:
+  priorityClassName: production-critical
+  containers:
+  - name: inference-server
+    image: inference:latest
+    resources:
+      limits:
+        nvidia.com/gpu: 1
+---
+# Низкоприоритетный под для демонстрации preemption
+apiVersion: v1
+kind: Pod
+metadata:
+  name: low-priority-experiment
+  namespace: ml-experiments
+spec:
+  priorityClassName: low-priority-experiments
+  containers:
+  - name: experiment
+    image: nvidia/cuda:11.0-base
+    resources:
+      limits:
+        nvidia.com/gpu: 2

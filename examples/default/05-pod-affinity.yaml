@@ -1,0 +1,27 @@
+# Юзкейс: Сервер инференса должен быть размещен на том же узле, что и под кэширования моделей
+
+apiVersion: v1
+kind: Pod
+metadata:
+  name: model-server
+  namespace: ml-inference
+  labels:
+    app: inference
+    model: gpt-j
+spec:
+  affinity:
+    podAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+      - labelSelector:
+          matchExpressions:
+          - key: app
+            operator: In
+            values:
+            - model-cache
+        topologyKey: kubernetes.io/hostname
+  containers:
+  - name: inference-server
+    image: model-server:latest
+    resources:
+      limits:
+        nvidia.com/gpu: 1

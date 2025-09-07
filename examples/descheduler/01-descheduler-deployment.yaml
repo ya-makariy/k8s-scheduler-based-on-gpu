@@ -1,0 +1,202 @@
+# Deployment Descheduler для автоматической оптимизации GPU-нагрузок
+# Юзкейс: Периодический анализ и оптимизация размещения подов в кластере
+
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: descheduler
+  namespace: kube-system
+  labels:
+    app: descheduler
+    component: scheduler-optimization
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: descheduler
+  template:
+    metadata:
+      labels:
+        app: descheduler
+        component: scheduler-optimization
+    spec:
+      serviceAccountName: descheduler
+      containers:
+      - name: descheduler
+        image: k8s.gcr.io/descheduler/descheduler:v0.28.0
+        command:
+        - "/bin/descheduler"
+        args:
+        - "--policy-config-file=/policy/policy.yaml"
+        - "--descheduling-interval=30m"  # Запуск каждые 30 минут
+        - "--v=3"
+        - "--dry-run=false"  # Реальное выполнение (для тестирования используйте true)
+        - "--metrics-bind-addr=0.0.0.0:10258"
+        - "--bind-addr=0.0.0.0:10259"
+        
+        env:
+        - name: NODE_NAME
+          valueFrom:
+            fieldRef:
+              fieldPath: spec.nodeName
+        
+        resources:
+          requests:
+            cpu: 100m
+            memory: 128Mi
+          limits:
+            cpu: 500m
+            memory: 512Mi
+        
+        ports:
+        - containerPort: 10258
+          name: metrics
+          protocol: TCP
+        - containerPort: 10259
+          name: healthz
+          protocol: TCP
+        
+        livenessProbe:
+          httpGet:
+            path: /healthz
+            port: 10259
+            scheme: HTTP
+          initialDelaySeconds: 30
+          periodSeconds: 60
+          timeoutSeconds: 10
+        
+        readinessProbe:
+          httpGet:
+            path: /healthz
+            port: 10259
+            scheme: HTTP
+          initialDelaySeconds: 10
+          periodSeconds: 30
+          timeoutSeconds: 5
+        
+        volumeMounts:
+        - name: policy-config
+          mountPath: /policy
+          readOnly: true
+      
+      volumes:
+      - name: policy-config
+        configMap:
+          name: descheduler-policy-configmap
+      
+      # Настройки для стабильной работы
+      restartPolicy: Always
+      terminationGracePeriodSeconds: 30
+      
+      # Размещение на control plane узлах
+      nodeSelector:
+        node-role.kubernetes.io/control-plane: ""
+      
+      tolerations:
+      - key: node-role.kubernetes.io/control-plane
+        operator: Exists
+        effect: NoSchedule
+      - key: node-role.kubernetes.io/master
+        operator: Exists
+        effect: NoSchedule
+
+---
+# ServiceAccount для Descheduler
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: descheduler
+  namespace: kube-system
+  labels:
+    app: descheduler
+
+---
+# ClusterRole для Descheduler
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: descheduler
+  labels:
+    app: descheduler
+rules:
+- apiGroups: [""]
+  resources: ["events"]
+  verbs: ["create"]
+- apiGroups: [""]
+  resources: ["nodes"]
+  verbs: ["get", "watch", "list"]
+- apiGroups: [""]
+  resources: ["pods"]
+  verbs: ["get", "watch", "list", "delete"]
+- apiGroups: [""]
+  resources: ["pods/eviction"]
+  verbs: ["create"]
+- apiGroups: ["scheduling.k8s.io"]
+  resources: ["priorityclasses"]
+  verbs: ["get", "watch", "list"]
+- apiGroups: ["apps"]
+  resources: ["replicasets", "deployments"]
+  verbs: ["get", "watch", "list"]
+- apiGroups: ["batch"]
+  resources: ["jobs", "cronjobs"]
+  verbs: ["get", "watch", "list"]
+- apiGroups: ["policy"]
+  resources: ["poddisruptionbudgets"]
+  verbs: ["get", "watch", "list"]
+# Права для работы с кастомными ресурсами
+- apiGroups: ["batch.volcano.sh"]
+  resources: ["jobs"]
+  verbs: ["get", "watch", "list"]
+- apiGroups: ["yunikorn.apache.org"]
+  resources: ["applications"]
+  verbs: ["get", "watch", "list"]
+- apiGroups: ["scheduling.kai.io"]
+  resources: ["gpuworkloads"]
+  verbs: ["get", "watch", "list"]
+- apiGroups: ["jobset.x-k8s.io"]
+  resources: ["jobsets"]
+  verbs: ["get", "watch", "list"]
+- apiGroups: ["kueue.x-k8s.io"]
+  resources: ["workloads", "localqueues", "clusterqueues"]
+  verbs: ["get", "watch", "list"]
+
+---
+# ClusterRoleBinding для Descheduler
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: descheduler
+  labels:
+    app: descheduler
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: descheduler
+subjects:
+- kind: ServiceAccount
+  name: descheduler
+  namespace: kube-system
+
+---
+# Service для метрик Descheduler
+apiVersion: v1
+kind: Service
+metadata:
+  name: descheduler-metrics
+  namespace: kube-system
+  labels:
+    app: descheduler
+    component: metrics
+spec:
+  type: ClusterIP
+  ports:
+  - name: metrics
+    port: 10258
+    targetPort: 10258
+    protocol: TCP
+  - name: healthz
+    port: 10259
+    targetPort: 10259
+    protocol: TCP
+  selector:
+    app: descheduler

@@ -1,0 +1,117 @@
+# Конфигурация иерархических очередей YuniKorn для GPU-нагрузок
+# Юзкейс: Сложная структура очередей с наследованием политик для enterprise окружения
+
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: yunikorn-configs
+  namespace: yunikorn
+data:
+  queues.yaml: |
+    partitions:
+      - name: default
+        placementrules:
+          - name: provided
+            create: true
+        queues:
+          - name: root
+            submitacl: "*"
+            queues:
+              # Очередь для production нагрузок
+              - name: production
+                resources:
+                  guaranteed:
+                    nvidia.com/gpu: 8
+                    memory: 128Gi
+                    cpu: 64
+                  max:
+                    nvidia.com/gpu: 16
+                    memory: 256Gi
+                    cpu: 128
+                properties:
+                  priority.policy: "fifo"
+                  priority.offset: "1000"
+                submitacl: "ml-prod-team"
+                queues:
+                  - name: inference
+                    resources:
+                      guaranteed:
+                        nvidia.com/gpu: 4
+                        memory: 64Gi
+                        cpu: 32
+                      max:
+                        nvidia.com/gpu: 8
+                        memory: 128Gi
+                        cpu: 64
+                    properties:
+                      priority.offset: "500"
+                  - name: training
+                    resources:
+                      guaranteed:
+                        nvidia.com/gpu: 4
+                        memory: 64Gi
+                        cpu: 32
+                      max:
+                        nvidia.com/gpu: 12
+                        memory: 192Gi
+                        cpu: 96
+                    properties:
+                      priority.offset: "300"
+              
+              # Очередь для development нагрузок
+              - name: development
+                resources:
+                  guaranteed:
+                    nvidia.com/gpu: 4
+                    memory: 64Gi
+                    cpu: 32
+                  max:
+                    nvidia.com/gpu: 8
+                    memory: 128Gi
+                    cpu: 64
+                properties:
+                  priority.policy: "fair"
+                  priority.offset: "100"
+                submitacl: "ml-dev-team"
+                queues:
+                  - name: experiments
+                    resources:
+                      guaranteed:
+                        nvidia.com/gpu: 2
+                        memory: 32Gi
+                        cpu: 16
+                      max:
+                        nvidia.com/gpu: 4
+                        memory: 64Gi
+                        cpu: 32
+                    properties:
+                      priority.offset: "50"
+                  - name: testing
+                    resources:
+                      guaranteed:
+                        nvidia.com/gpu: 1
+                        memory: 16Gi
+                        cpu: 8
+                      max:
+                        nvidia.com/gpu: 2
+                        memory: 32Gi
+                        cpu: 16
+                    properties:
+                      priority.offset: "10"
+              
+              # Очередь для исследований
+              - name: research
+                resources:
+                  guaranteed:
+                    nvidia.com/gpu: 2
+                    memory: 32Gi
+                    cpu: 16
+                  max:
+                    nvidia.com/gpu: 6
+                    memory: 96Gi
+                    cpu: 48
+                properties:
+                  priority.policy: "fair"
+                  priority.offset: "200"
+                  preemption.policy: "fence"  # Защита от вытеснения
+                submitacl: "ml-research-team"

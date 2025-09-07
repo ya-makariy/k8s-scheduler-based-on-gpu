@@ -1,0 +1,81 @@
+# Многопрофильный планировщик для разных типов нагрузок
+# Юзкейс: Универсальная конфигурация для кластера с различными типами GPU-нагрузок
+
+apiVersion: kubescheduler.config.k8s.io/v1
+kind: KubeSchedulerConfiguration
+metadata:
+  name: multi-profile-scheduler-config
+profiles:
+# Профиль для инференса - быстрое размещение, равномерное распределение
+- schedulerName: inference-scheduler
+  plugins:
+    score:
+      enabled:
+      - name: NodeResourcesFit
+        weight: 3
+      - name: NodeResourcesBalancedAllocation
+        weight: 5
+      - name: ImageLocality
+        weight: 2  # Учитываем локальность образов
+  pluginConfig:
+  - name: NodeResourcesFit
+    args:
+      scoringStrategy:
+        type: LeastAllocated
+        resources:
+        - name: nvidia.com/gpu
+          weight: 8
+        - name: cpu
+          weight: 3
+        - name: memory
+          weight: 2
+
+# Профиль для обучения - плотная упаковка, максимальная утилизация
+- schedulerName: training-scheduler
+  plugins:
+    score:
+      enabled:
+      - name: NodeResourcesFit
+        weight: 8
+      - name: NodeResourcesBalancedAllocation
+        weight: 2
+      - name: PodTopologySpread
+        weight: 3
+  pluginConfig:
+  - name: NodeResourcesFit
+    args:
+      scoringStrategy:
+        type: MostAllocated
+        resources:
+        - name: nvidia.com/gpu
+          weight: 12
+        - name: memory
+          weight: 6
+        - name: hugepages-2Mi
+          weight: 4
+        - name: cpu
+          weight: 2
+
+# Профиль для экспериментов - гибкое размещение с низким приоритетом
+- schedulerName: experiment-scheduler
+  plugins:
+    score:
+      enabled:
+      - name: NodeResourcesFit
+        weight: 4
+      - name: NodeResourcesBalancedAllocation
+        weight: 3
+      - name: TaintToleration
+        weight: 2
+  pluginConfig:
+  - name: NodeResourcesFit
+    args:
+      scoringStrategy:
+        type: LeastAllocated
+        resources:
+        - name: nvidia.com/gpu
+          weight: 6
+        - name: cpu
+          weight: 3
+        - name: memory
+          weight: 2

@@ -1,0 +1,15 @@
+# Юзкейс: Отладка производительности на конкретном железе
+
+apiVersion: v1
+kind: Pod
+metadata:
+  name: direct-placement-gpu
+  namespace: ml-training
+spec:
+  nodeName: gpu-node-0012
+  containers:
+  - name: gpu-workload
+    image: nvidia/cuda:11.0-base
+    resources:
+      limits:
+        nvidia.com/gpu: 1

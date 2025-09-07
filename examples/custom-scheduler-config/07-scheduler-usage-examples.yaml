@@ -1,0 +1,209 @@
+# Примеры использования кастомных планировщиков
+# Демонстрация различных сценариев планирования GPU-нагрузок
+
+# Пример 1: Использование GPU-оптимизированного планировщика для плотной упаковки
+apiVersion: v1
+kind: Pod
+metadata:
+  name: gpu-optimized-training
+  namespace: ml-training
+  labels:
+    app: training
+    scheduler: gpu-optimized
+    workload-type: batch
+spec:
+  schedulerName: gpu-optimized-scheduler
+  priorityClassName: medium-priority-training
+  
+  containers:
+  - name: training-container
+    image: pytorch/pytorch:latest
+    resources:
+      limits:
+        nvidia.com/gpu: 2
+        memory: "16Gi"
+        cpu: "8"
+      requests:
+        nvidia.com/gpu: 2
+        memory: "16Gi"
+        cpu: "8"
+
+---
+# Пример 2: Использование сбалансированного планировщика для инференса
+apiVersion: v1
+kind: Pod
+metadata:
+  name: balanced-inference-service
+  namespace: ml-inference
+  labels:
+    app: inference
+    scheduler: gpu-balanced
+    workload-type: service
+spec:
+  schedulerName: gpu-balanced-scheduler
+  priorityClassName: high-priority-inference
+  
+  affinity:
+    nodeAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+      - weight: 100
+        preference:
+          matchExpressions:
+          - key: gpu-type
+            operator: In
+            values:
+            - tesla-t4
+  
+  containers:
+  - name: inference-container
+    image: nvidia/cuda:11.8-runtime-ubuntu20.04
+    resources:
+      limits:
+        nvidia.com/gpu: 1
+        memory: "8Gi"
+        cpu: "4"
+      requests:
+        nvidia.com/gpu: 1
+        memory: "8Gi"
+        cpu: "4"
+
+---
+# Пример 3: Планировщик для больших моделей
+apiVersion: v1
+kind: Pod
+metadata:
+  name: large-model-training
+  namespace: ml-training
+  labels:
+    app: training
+    scheduler: large-model
+    model-size: large
+spec:
+  schedulerName: large-model-scheduler
+  priorityClassName: high-priority-training
+  
+  affinity:
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+        - matchExpressions:
+          - key: gpu-type
+            operator: In
+            values:
+            - tesla-a100
+  
+  tolerations:
+  - key: "dedicated"
+    operator: "Equal"
+    value: "ml-prod"
+    effect: "NoSchedule"
+  
+  containers:
+  - name: large-model-container
+    image: pytorch/pytorch:2.0.1-cuda11.7-cudnn8-devel
+    resources:
+      limits:
+        nvidia.com/gpu: 8
+        memory: "256Gi"
+        cpu: "32"
+        hugepages-2Mi: 10Gi
+      requests:
+        nvidia.com/gpu: 8
+        memory: "256Gi"
+        cpu: "32"
+        hugepages-2Mi: 10Gi
+
+---
+# Пример 4: Использование специализированного планировщика для инференса
+apiVersion: v1
+kind: Pod
+metadata:
+  name: inference-specialized
+  namespace: ml-inference
+  labels:
+    app: inference
+    scheduler: inference-specialized
+    latency-critical: "true"
+spec:
+  schedulerName: inference-scheduler
+  priorityClassName: high-priority-inference
+  
+  affinity:
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+        - matchExpressions:
+          - key: gpu-type
+            operator: In
+            values:
+            - tesla-t4
+    podAntiAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+      - weight: 100
+        podAffinityTerm:
+          labelSelector:
+            matchExpressions:
+            - key: app
+              operator: In
+              values:
+              - training
+          topologyKey: kubernetes.io/hostname
+  
+  containers:
+  - name: inference-container
+    image: nvidia/cuda:11.8-runtime-ubuntu20.04
+    resources:
+      limits:
+        nvidia.com/gpu: 1
+        memory: "4Gi"
+        cpu: "2"
+      requests:
+        nvidia.com/gpu: 1
+        memory: "4Gi"
+        cpu: "2"
+
+---
+# Пример 5: Экспериментальная нагрузка с гибким планировщиком
+apiVersion: v1
+kind: Pod
+metadata:
+  name: experiment-flexible
+  namespace: ml-experiments
+  labels:
+    app: experiments
+    scheduler: experiment
+    priority: low
+spec:
+  schedulerName: experiment-scheduler
+  priorityClassName: low-priority-experiments
+  
+  affinity:
+    nodeAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+      - weight: 50
+        preference:
+          matchExpressions:
+          - key: gpu-type
+            operator: In
+            values:
+            - tesla-v100
+            - tesla-t4
+  
+  tolerations:
+  - key: "workload-type"
+    operator: "Equal"
+    value: "experiments"
+    effect: "NoSchedule"
+  
+  containers:
+  - name: experiment-container
+    image: tensorflow/tensorflow:latest-gpu
+    resources:
+      limits:
+        nvidia.com/gpu: 1
+        memory: "8Gi"
+        cpu: "4"
+      requests:
+        nvidia.com/gpu: 1
+        memory: "4Gi"
+        cpu: "2"

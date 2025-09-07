@@ -1,0 +1,114 @@
+# Примеры GPU Workload для KAI-Scheduler
+# Юзкейс: Обучение большой языковой модели с топологически-осведомленным планированием
+
+apiVersion: scheduling.kai.io/v1
+kind: GPUWorkload
+metadata:
+  name: llm-training-nvlink
+  namespace: ml-training
+  labels:
+    app: llm-training
+    scheduler: kai
+    topology-aware: "true"
+spec:
+  schedulerName: kai-scheduler
+  priority: high
+  topologyAware: true
+  nvlinkRequired: true
+  gpuCount: 8
+  
+  # Требования к топологии GPU
+  topologyRequirements:
+    nvlinkBandwidth: "600GB/s"  # Минимальная пропускная способность NVLink
+    gpuMemoryCoherence: true    # Требуется когерентность памяти GPU
+    numaAware: true            # Учет NUMA топологии
+  
+  # Шаблон подов
+  template:
+    metadata:
+      labels:
+        app: llm-training
+        workload-type: large-model
+        nvlink-required: "true"
+    spec:
+      priorityClassName: high-priority-training
+      
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+            - matchExpressions:
+              - key: nvidia.com/gpu.nvlink
+                operator: Exists
+              - key: nvidia.com/gpu.product
+                operator: In
+                values:
+                - NVIDIA-H100
+                - NVIDIA-A100
+              - key: node.kubernetes.io/instance-type
+                operator: In
+                values:
+                - gpu-h100-8x
+                - gpu-a100-8x
+      
+      tolerations:
+      - key: "dedicated"
+        operator: "Equal"
+        value: "ml-prod"
+        effect: "NoSchedule"
+      - key: "gpu-tier"
+        operator: "Equal"
+        value: "premium"
+        effect: "NoSchedule"
+      
+      containers:
+      - name: llm-training
+        image: pytorch/pytorch:2.1.0-cuda12.1-cudnn8-devel
+        env:
+        - name: MASTER_ADDR
+          value: "llm-training-nvlink"
+        - name: MASTER_PORT
+          value: "29500"
+        - name: WORLD_SIZE
+          value: "1"
+        - name: RANK
+          value: "0"
+        - name: NCCL_DEBUG
+          value: "INFO"
+        - name: NCCL_IB_DISABLE
+          value: "1"
+        - name: NCCL_P2P_DISABLE
+          value: "0"  # Включаем P2P для NVLink
+        - name: CUDA_VISIBLE_DEVICES
+          value: "all"
+        
+        resources:
+          limits:
+            nvidia.com/gpu: 8
+            memory: "512Gi"
+            cpu: "64"
+            hugepages-2Mi: 32Gi
+          requests:
+            nvidia.com/gpu: 8
+            memory: "512Gi"
+            cpu: "64"
+            hugepages-2Mi: 32Gi
+        
+        securityContext:
+          capabilities:
+            add: ["IPC_LOCK", "SYS_NICE"]
+        
+        volumeMounts:
+        - name: shm
+          mountPath: /dev/shm
+        - name: model-cache
+          mountPath: /workspace/models
+      
+      volumes:
+      - name: shm
+        emptyDir:
+          medium: Memory
+          sizeLimit: 16Gi
+      - name: model-cache
+        emptyDir:
+          sizeLimit: 100Gi

@@ -1,0 +1,135 @@
+# Конфигурация KAI-Scheduler для GPU-топологии и NVLink оптимизации
+# Юзкейс: Специализированный планировщик для AI/ML нагрузок с учетом аппаратной топологии
+
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: kai-scheduler-config
+  namespace: kube-system
+data:
+  config.yaml: |
+    apiVersion: kubescheduler.config.k8s.io/v1beta3
+    kind: KubeSchedulerConfiguration
+    profiles:
+    - schedulerName: kai-scheduler
+      plugins:
+        filter:
+          enabled:
+          - name: NodeResourcesFit
+          - name: NodeAffinity
+          - name: PodTopologySpread
+          - name: TaintToleration
+        score:
+          enabled:
+          - name: NodeResourcesFit
+            weight: 10
+          - name: NodeAffinity
+            weight: 8
+          - name: InterPodAffinity
+            weight: 5
+          - name: PodTopologySpread
+            weight: 3
+      pluginConfig:
+      - name: NodeResourcesFit
+        args:
+          scoringStrategy:
+            type: MostAllocated
+            resources:
+            - name: nvidia.com/gpu
+              weight: 15
+            - name: hugepages-2Mi
+              weight: 8
+            - name: memory
+              weight: 5
+            - name: cpu
+              weight: 3
+      - name: NodeAffinity
+        args:
+          addedAffinity:
+            requiredDuringSchedulingIgnoredDuringExecution:
+              nodeSelectorTerms:
+              - matchExpressions:
+                - key: nvidia.com/gpu.nvlink
+                  operator: Exists
+                - key: node.kubernetes.io/instance-type
+                  operator: In
+                  values:
+                  - gpu-h100-8x
+                  - gpu-a100-8x
+---
+# Deployment KAI-Scheduler
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kai-scheduler
+  namespace: kube-system
+  labels:
+    app: kai-scheduler
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: kai-scheduler
+  template:
+    metadata:
+      labels:
+        app: kai-scheduler
+    spec:
+      serviceAccountName: kai-scheduler
+      containers:
+      - name: kai-scheduler
+        image: k8s.gcr.io/kube-scheduler:v1.28.0
+        command:
+        - kube-scheduler
+        - --config=/etc/kubernetes/kai-scheduler-config.yaml
+        - --v=2
+        - --leader-elect=false
+        - --port=10259
+        - --secure-port=10259
+        volumeMounts:
+        - name: config
+          mountPath: /etc/kubernetes
+          readOnly: true
+        resources:
+          requests:
+            cpu: 100m
+            memory: 128Mi
+          limits:
+            cpu: 500m
+            memory: 512Mi
+        livenessProbe:
+          httpGet:
+            path: /healthz
+            port: 10259
+            scheme: HTTPS
+          initialDelaySeconds: 15
+        readinessProbe:
+          httpGet:
+            path: /healthz
+            port: 10259
+            scheme: HTTPS
+      volumes:
+      - name: config
+        configMap:
+          name: kai-scheduler-config
+---
+# ServiceAccount для KAI-Scheduler
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: kai-scheduler
+  namespace: kube-system
+---
+# ClusterRoleBinding для KAI-Scheduler
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: kai-scheduler
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: system:kube-scheduler
+subjects:
+- kind: ServiceAccount
+  name: kai-scheduler
+  namespace: kube-system

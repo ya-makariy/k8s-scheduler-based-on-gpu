@@ -1,0 +1,30 @@
+# Сбалансированный планировщик для равномерного распределения GPU-нагрузки
+# Юзкейс: Сервис инференса, требующий стабильной задержки и предсказуемой производительности
+
+apiVersion: kubescheduler.config.k8s.io/v1
+kind: KubeSchedulerConfiguration
+metadata:
+  name: gpu-balanced-scheduler-config
+profiles:
+- schedulerName: gpu-balanced-scheduler
+  plugins:
+    score:
+      enabled:
+      - name: NodeResourcesBalancedAllocation
+        weight: 5  # Сильный акцент на сбалансированное распределение
+      - name: NodeResourcesFit
+        weight: 2
+      - name: TaintToleration
+        weight: 1
+  pluginConfig:
+  - name: NodeResourcesFit
+    args:
+      scoringStrategy:
+        type: LeastAllocated  # Стратегия равномерного распределения
+        resources:
+        - name: nvidia.com/gpu
+          weight: 8
+        - name: cpu
+          weight: 2
+        - name: memory
+          weight: 1

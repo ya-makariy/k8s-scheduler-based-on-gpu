@@ -1,0 +1,51 @@
+# NVLink-aware планировщик с учетом топологии GPU
+# Юзкейс: Высокопроизводительные вычисления, где критически важна скорость межпроцессорного обмена
+
+apiVersion: kubescheduler.config.k8s.io/v1
+kind: KubeSchedulerConfiguration
+metadata:
+  name: nvlink-aware-scheduler-config
+profiles:
+- schedulerName: nvlink-aware-scheduler
+  plugins:
+    filter:
+      enabled:
+      - name: NodeResourcesFit
+      - name: NodeAffinity
+      - name: PodTopologySpread
+    score:
+      enabled:
+      - name: NodeResourcesFit
+        weight: 8
+      - name: NodeAffinity
+        weight: 5
+      - name: PodTopologySpread
+        weight: 3
+      - name: InterPodAffinity
+        weight: 2
+  pluginConfig:
+  - name: NodeResourcesFit
+    args:
+      scoringStrategy:
+        type: MostAllocated
+        resources:
+        - name: nvidia.com/gpu
+          weight: 15
+        - name: hugepages-2Mi
+          weight: 8  # Важно для высокопроизводительных вычислений
+        - name: memory
+          weight: 5
+        - name: cpu
+          weight: 3
+  - name: NodeAffinity
+    args:
+      addedAffinity:
+        requiredDuringSchedulingIgnoredDuringExecution:
+          nodeSelectorTerms:
+          - matchExpressions:
+            - key: nvidia.com/gpu.nvlink
+              operator: Exists
+            - key: node.kubernetes.io/instance-type
+              operator: In
+              values:
+              - gpu-h100-8x  # Узлы с 8 H100 GPU и NVLink

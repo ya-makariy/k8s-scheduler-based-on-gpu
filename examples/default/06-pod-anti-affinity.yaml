@@ -1,0 +1,36 @@
+# Юзкейс: Распределение нескольких экземпляров сервиса инференса по разным узлам для отказоустойчивости
+
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: distributed-inference
+  namespace: ml-inference
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: inference
+  template:
+    metadata:
+      labels:
+        app: inference
+        service: ml-inference
+    spec:
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+          - weight: 100
+            podAffinityTerm:
+              labelSelector:
+                matchExpressions:
+                - key: app
+                  operator: In
+                  values:
+                  - inference
+              topologyKey: kubernetes.io/hostname
+      containers:
+      - name: inference-server
+        image: nvidia/cuda:11.0-base
+        resources:
+          limits:
+            nvidia.com/gpu: 1

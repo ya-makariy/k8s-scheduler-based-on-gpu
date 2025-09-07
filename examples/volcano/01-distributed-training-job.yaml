@@ -1,0 +1,40 @@
+# Volcano Job для распределенного обучения с gang scheduling
+# Юзкейс: Распределенное обучение модели, где все поды должны запускаться одновременно
+
+apiVersion: batch.volcano.sh/v1alpha1
+kind: Job
+metadata:
+  name: distributed-training
+  namespace: ml-training
+spec:
+  minAvailable: 4
+  schedulerName: volcano
+  plugins:
+    env: []
+    svc: []
+  policies:
+    - event: PodEvicted
+      action: RestartJob
+    - event: PodFailed
+      action: RestartJob
+  tasks:
+    - replicas: 1
+      name: ps
+      template:
+        spec:
+          containers:
+            - image: tensorflow/tensorflow:gpu
+              name: tensorflow
+              resources:
+                limits:
+                  nvidia.com/gpu: 1
+    - replicas: 3
+      name: worker
+      template:
+        spec:
+          containers:
+            - image: tensorflow/tensorflow:gpu
+              name: tensorflow
+              resources:
+                limits:
+                  nvidia.com/gpu: 2

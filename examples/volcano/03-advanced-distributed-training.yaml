@@ -1,0 +1,152 @@
+# Продвинутый пример Volcano Job для распределенного обучения
+# Юзкейс: Обучение большой модели с parameter server и workers, включая affinity и tolerations
+
+apiVersion: batch.volcano.sh/v1alpha1
+kind: Job
+metadata:
+  name: distributed-training-volcano
+  namespace: ml-training
+spec:
+  minAvailable: 4  # Минимальное количество подов для запуска
+  schedulerName: volcano
+  queue: ml-training-queue
+  
+  # Политики обработки событий
+  policies:
+    - event: PodEvicted
+      action: RestartJob
+    - event: PodFailed
+      action: RestartJob
+    - event: TaskCompleted
+      action: CompleteJob
+  
+  # Плагины Volcano
+  plugins:
+    env: []
+    svc: []
+  
+  # Определение задач
+  tasks:
+    # Parameter Server
+    - replicas: 1
+      name: ps
+      template:
+        metadata:
+          labels:
+            app: distributed-training
+            role: parameter-server
+            volcano-job: distributed-training-volcano
+        spec:
+          restartPolicy: OnFailure
+          containers:
+          - name: tensorflow-ps
+            image: tensorflow/tensorflow:2.13.0-gpu
+            env:
+            - name: TF_CONFIG
+              value: |
+                {
+                  "cluster": {
+                    "worker": ["distributed-training-volcano-worker-0:2222", "distributed-training-volcano-worker-1:2222", "distributed-training-volcano-worker-2:2222"],
+                    "ps": ["distributed-training-volcano-ps-0:2222"]
+                  },
+                  "task": {"type": "ps", "index": 0}
+                }
+            - name: NVIDIA_VISIBLE_DEVICES
+              value: "all"
+            resources:
+              limits:
+                nvidia.com/gpu: 1
+                memory: "8Gi"
+                cpu: "4"
+              requests:
+                nvidia.com/gpu: 1
+                memory: "8Gi"
+                cpu: "4"
+            ports:
+            - containerPort: 2222
+              name: tf-port
+    
+    # Workers
+    - replicas: 3
+      name: worker
+      template:
+        metadata:
+          labels:
+            app: distributed-training
+            role: worker
+            volcano-job: distributed-training-volcano
+        spec:
+          restartPolicy: OnFailure
+          containers:
+          - name: tensorflow-worker
+            image: tensorflow/tensorflow:2.13.0-gpu
+            env:
+            - name: TF_CONFIG
+              value: |
+                {
+                  "cluster": {
+                    "worker": ["distributed-training-volcano-worker-0:2222", "distributed-training-volcano-worker-1:2222", "distributed-training-volcano-worker-2:2222"],
+                    "ps": ["distributed-training-volcano-ps-0:2222"]
+                  },
+                  "task": {"type": "worker", "index": 0}
+                }
+            - name: NVIDIA_VISIBLE_DEVICES
+              value: "all"
+            - name: NCCL_DEBUG
+              value: "INFO"
+            resources:
+              limits:
+                nvidia.com/gpu: 2
+                memory: "16Gi"
+                cpu: "8"
+                hugepages-2Mi: 2Gi
+              requests:
+                nvidia.com/gpu: 2
+                memory: "16Gi"
+                cpu: "8"
+                hugepages-2Mi: 2Gi
+            ports:
+            - containerPort: 2222
+              name: tf-port
+            # Настройки для оптимизации GPU
+            securityContext:
+              capabilities:
+                add: ["IPC_LOCK"]
+            volumeMounts:
+            - name: shm
+              mountPath: /dev/shm
+          
+          volumes:
+          - name: shm
+            emptyDir:
+              medium: Memory
+              sizeLimit: 4Gi
+          
+          # Affinity для оптимизации размещения
+          affinity:
+            nodeAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                nodeSelectorTerms:
+                - matchExpressions:
+                  - key: gpu-type
+                    operator: In
+                    values:
+                    - tesla-v100
+                    - tesla-a100
+            podAffinity:
+              preferredDuringSchedulingIgnoredDuringExecution:
+              - weight: 100
+                podAffinityTerm:
+                  labelSelector:
+                    matchExpressions:
+                    - key: volcano-job
+                      operator: In
+                      values:
+                      - distributed-training-volcano
+                  topologyKey: kubernetes.io/hostname
+          
+          tolerations:
+          - key: "dedicated"
+            operator: "Equal"
+            value: "ml-prod"
+            effect: "NoSchedule"

@@ -1,0 +1,31 @@
+# Юзкейс: Команда ML требует строго V100 GPU, но предпочитает специфические инстансы Yandex Cloud
+
+apiVersion: v1
+kind: Pod
+metadata:
+  name: gpu-training
+  namespace: ml-training
+spec:
+  affinity:
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+        - matchExpressions:
+          - key: gpu-type
+            operator: In
+            values:
+            - v100
+      preferredDuringSchedulingIgnoredDuringExecution:
+      - weight: 100
+        preference:
+          matchExpressions:
+          - key: node.kubernetes.io/instance-type
+            operator: In
+            values:
+            - gpu-standard-v2
+  containers:
+  - name: training-container
+    image: deep-learning:latest
+    resources:
+      limits:
+        nvidia.com/gpu: 4

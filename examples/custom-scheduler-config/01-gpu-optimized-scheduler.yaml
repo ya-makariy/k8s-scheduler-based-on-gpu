@@ -1,0 +1,32 @@
+# GPU-оптимизированный планировщик для плотной упаковки
+# Юзкейс: Ограниченное количество GPU, требуется максимальная утилизация ресурсов
+
+apiVersion: kubescheduler.config.k8s.io/v1
+kind: KubeSchedulerConfiguration
+metadata:
+  name: gpu-optimized-scheduler-config
+profiles:
+- schedulerName: gpu-optimized-scheduler
+  plugins:
+    score:
+      enabled:
+      - name: NodeResourcesBalancedAllocation
+        weight: 2  # Повышенный вес для сбалансированного размещения
+      - name: NodeResourcesFit
+        weight: 4  # Высокий вес для плотной упаковки
+      - name: NodeAffinity
+        weight: 3  # Учитываем предпочтения по узлам
+      - name: TaintToleration
+        weight: 2  # Поддержка tolerations
+  pluginConfig:
+  - name: NodeResourcesFit
+    args:
+      scoringStrategy:
+        type: MostAllocated  # Стратегия плотной упаковки
+        resources:
+        - name: nvidia.com/gpu
+          weight: 10  # Высокий вес для GPU
+        - name: cpu
+          weight: 3
+        - name: memory
+          weight: 1

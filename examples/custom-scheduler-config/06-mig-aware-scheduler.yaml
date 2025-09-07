@@ -1,0 +1,40 @@
+# MIG-aware планировщик с поддержкой Multi-Instance GPU
+# Юзкейс: Современные GPU A100/H100 с MIG, позволяющие разделять один физический GPU
+
+apiVersion: kubescheduler.config.k8s.io/v1
+kind: KubeSchedulerConfiguration
+metadata:
+  name: mig-aware-scheduler-config
+profiles:
+- schedulerName: mig-aware-scheduler
+  plugins:
+    filter:
+      enabled:
+      - name: NodeResourcesFit
+      - name: NodeAffinity
+    score:
+      enabled:
+      - name: NodeResourcesFit
+        weight: 10
+      - name: NodeResourcesBalancedAllocation
+        weight: 3
+      - name: NodeAffinity
+        weight: 2
+  pluginConfig:
+  - name: NodeResourcesFit
+    args:
+      scoringStrategy:
+        type: MostAllocated  # Максимизируем использование MIG-слайсов
+        resources:
+        - name: nvidia.com/mig-1g.5gb    # MIG 1/7 A100
+          weight: 8
+        - name: nvidia.com/mig-2g.10gb   # MIG 2/7 A100
+          weight: 10
+        - name: nvidia.com/mig-3g.20gb   # MIG 3/7 A100
+          weight: 12
+        - name: nvidia.com/mig-7g.40gb   # MIG 7/7 A100 (полный GPU)
+          weight: 15
+        - name: memory
+          weight: 4
+        - name: cpu
+          weight: 2
